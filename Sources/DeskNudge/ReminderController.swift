@@ -3,7 +3,9 @@ import Combine
 import DeskCore
 import Foundation
 
-/// Keeps track of how long the user has been sitting or standing and raises the reminder panel.
+/// Keeps track of how long the user has been sitting or standing and raises the reminder.
+/// The reminder is a macOS notification; the panel shows progress and errors, and stands in
+/// when notifications are not allowed.
 @MainActor
 final class ReminderController: ObservableObject {
     @Published private(set) var posture: Posture = .sitting
@@ -15,12 +17,17 @@ final class ReminderController: ObservableObject {
     private let store: SettingsStore
     private let desk: DeskController
     private let panel = ReminderPanel()
+    private let notifier = ReminderNotifier()
+    private var promptTarget: UInt16?
+    private var promptTitle = ""
+    private var promptDetail = ""
     private var timer: Timer?
     private var cancellables: Set<AnyCancellable> = []
 
     init(store: SettingsStore, desk: DeskController) {
         self.store = store
         self.desk = desk
+        notifier.onResponse = { [weak self] response in self?.handle(response) }
         observeDesk()
         observeSleep()
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
@@ -58,14 +65,39 @@ final class ReminderController: ObservableObject {
             detail = "Favoriten fehlen noch, bitte in den Einstellungen festlegen."
         }
         isPromptVisible = true
+        promptTarget = target
+        promptTitle = title
+        promptDetail = detail
+        guard target != nil else {
+            showPanel()
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            if await self.notifier.post(title: title, body: detail) { return }
+            self.showPanel()
+        }
+    }
+
+    private func showPanel() {
         NSSound(named: "Glass")?.play()
+        let target = promptTarget
         panel.show(
-            title: title,
-            detail: detail,
+            title: promptTitle,
+            detail: promptDetail,
             canMove: target != nil,
             onConfirm: { [weak self] in self?.confirm(target: target) },
             onDecline: { [weak self] in self?.decline() }
         )
+    }
+
+    private func handle(_ response: ReminderNotifier.Response) {
+        guard isPromptVisible else { return }
+        switch response {
+        case .move: confirm(target: promptTarget)
+        case .later: decline()
+        case .open: showPanel()
+        }
     }
 
     private func confirm(target: UInt16?) {
@@ -93,6 +125,7 @@ final class ReminderController: ObservableObject {
 
     private func closePrompt() {
         panel.close()
+        notifier.remove()
         isPromptVisible = false
         restartCycle()
     }

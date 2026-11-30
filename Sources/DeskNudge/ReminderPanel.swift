@@ -17,11 +17,13 @@ final class ReminderPanel {
     func showProgress(_ text: String, onStop: @escaping () -> Void) {
         model.phase = .progress(text)
         model.onStop = onStop
+        present()
     }
 
     func showError(_ text: String, onClose: @escaping () -> Void) {
         model.phase = .error(text)
         model.onDecline = onClose
+        present()
     }
 
     func close() {
